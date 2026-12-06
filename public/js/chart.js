@@ -525,6 +525,12 @@ export class ChartPane {
         // newest bar would run past the right edge, and only by the
         // overflow, so the view stays put most of the time. A scrolled-back
         // view (newest bar off-screen) never moves at all.
+        //
+        // The range must be set explicitly on every render: replacing the
+        // series data (setData) makes the chart re-anchor the view so the
+        // newest bar jumps to the right edge — that is the jump you see
+        // when you click a bar to start replay. Putting the range back
+        // keeps the picked bar exactly where it was on screen.
         const newest = n - 1;
         const following = prevRange.to >= prevShown - 1;
         if (following && newest > prevRange.to) {
@@ -532,6 +538,17 @@ export class ChartPane {
           this.chart
             .timeScale()
             .setVisibleLogicalRange({ from: prevRange.from + shift, to: prevRange.to + shift });
+        } else if (prevRange.from <= newest) {
+          this.chart
+            .timeScale()
+            .setVisibleLogicalRange({ from: prevRange.from, to: prevRange.to });
+        } else {
+          // Whole window sits past the replayed data: anchor the newest
+          // bar near the right edge instead of showing empty space.
+          const to = newest + 8;
+          this.chart
+            .timeScale()
+            .setVisibleLogicalRange({ from: Math.max(0, to - w), to });
         }
       } else {
         // Live: keep the user's own view: same width, and the right edge stays the
