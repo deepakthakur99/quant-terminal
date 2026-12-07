@@ -274,6 +274,7 @@ class App {
       this.setTool("replay-pick");
       this.toast("Click the bar you want replay to start from.");
     };
+    $("#resetBtn").onclick = () => this.active?.resetChartView();
     $("#alertBtn").onclick = () => this.panels.openAlertDialog();
     $("#logBtn").onclick = () => {
       this.active.cfg.log = !this.active.cfg.log;

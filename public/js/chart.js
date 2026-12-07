@@ -140,6 +140,7 @@ export class ChartPane {
     this.compareSeries = new Map();
     this.extraMarkers = [];
     this.replay = null;
+    this.loadedSymbol = null;
     el.innerHTML =
       '<div class="chart"></div><div class="legend"></div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
@@ -188,13 +189,47 @@ export class ChartPane {
     this.chart.subscribeClick((p) => {
       if (this.app.tool === "cursor") this.onClick(p);
     });
+    // Alt+click (Option+click on Mac) anywhere on the chart opens the alert
+    // dialog at that price, like TradingView. Capture phase + stopPropagation
+    // so the click never reaches the chart's own click handling.
+    this.chartEl.addEventListener(
+      "click",
+      (e) => {
+        if (!e.altKey || !this.shown.length) return;
+        const r = this.chartEl.getBoundingClientRect();
+        const y = e.clientY - r.top;
+        if (y < 0 || y > this.chart.panes()[0].getHeight()) return;
+        const price = this.main.coordinateToPrice(y);
+        if (price == null) return;
+        e.stopPropagation();
+        e.preventDefault();
+        this.openAlertAtPrice(price);
+      },
+      true,
+    );
     // Lightweight Charts drops a second click that lands within 500ms of the first (it waits for a
     // double-click), so drawing tools read native clicks instead.
     this.chartEl.addEventListener("click", (e) => {
-      if (this.app.tool === "cursor") return;
       const r = this.chartEl.getBoundingClientRect();
       const x = e.clientX - r.left,
         y = e.clientY - r.top;
+      // A click on the right-hand price scale opens the alert dialog at that
+      // price, like TradingView (pointAt returns null there — the click has
+      // no logical bar — so the price comes straight from the y coordinate).
+      if (
+        x > this.chart.timeScale().width() &&
+        x <= r.width &&
+        y >= 0 &&
+        y <= this.chart.panes()[0].getHeight() &&
+        this.shown.length
+      ) {
+        const price = this.main.coordinateToPrice(y);
+        if (price != null) {
+          this.openAlertAtPrice(price);
+          return;
+        }
+      }
+      if (this.app.tool === "cursor") return;
       const inPlot =
         x >= 0 &&
         x <= this.chart.timeScale().width() &&
@@ -362,6 +397,10 @@ export class ChartPane {
   // ---------- data ----------
   async load({ keepView = false } = {}) {
     const token = (this.loadToken = {});
+    // Replay survives a reload on the same symbol (e.g. a timeframe change):
+    // snapshot where it was so it can pick up on the new bars.
+    const prevSymbol = this.loadedSymbol;
+    const savedReplay = this.captureReplayState();
     this.stopLive();
     this.showMsg(`Loading ${ticker(this.cfg.symbol)}…`);
     try {
@@ -369,6 +408,7 @@ export class ChartPane {
       const r = await api.candles(this.cfg.symbol, this.cfg.tf, limit);
       if (token !== this.loadToken) return;
       this.cfg.symbol = r.symbol;
+      this.loadedSymbol = r.symbol;
       this.provider = r.provider;
       this.notes = r.notes || [];
       this.bars = r.candles;
@@ -381,6 +421,7 @@ export class ChartPane {
       );
       await this.loadCompare();
       this.render(!keepView);
+      if (savedReplay && prevSymbol === r.symbol) this.restoreReplay(savedReplay);
       this.refreshAlertLines();
       this.startLive();
       this.app.onPaneLoaded(this);
@@ -871,8 +912,16 @@ export class ChartPane {
       // map the clicked time back to the raw bars (works for Renko/Heikin Ashi too)
       let i = this.bars.findIndex((b) => b.time > pt.time) - 1;
       if (i < 0) i = this.bars.length - 1;
+      i = Math.max(1, i);
       this.app.setTool("cursor");
-      this.startReplay(Math.max(1, i));
+      if (this.replay) {
+        // Already replaying: jump there, keep playing state and speed.
+        this.replay.index = i;
+        this.render(false);
+        this.app.onReplayBar?.(this, this.bars[i]);
+      } else {
+        this.startReplay(i);
+      }
       return;
     }
     if (tool === "cursor") {
@@ -1063,6 +1112,61 @@ export class ChartPane {
     }
   }
 
+  // Snapshot of the replay to carry across a reload on the same symbol
+  // (e.g. a timeframe change). The view is saved as UTC times so it maps
+  // onto the new timeframe's bars.
+  captureReplayState() {
+    if (!this.replay || !this.bars.length) return null;
+    const view = this.chart.timeScale().getVisibleLogicalRange();
+    const fromT = view ? this.timeOfLogical(view.from) : null;
+    const toT = view ? this.timeOfLogical(view.to) : null;
+    return {
+      time: this.bars[this.replay.index]?.time,
+      playing: this.replay.playing,
+      speed: this.replay.speed || 2,
+      view: fromT != null && toT != null ? { from: fromT, to: toT } : null,
+    };
+  }
+
+  // Restart replay after a reload at the same moment, keeping the playing
+  // state, speed and the time window on screen, like TradingView.
+  restoreReplay(saved) {
+    if (!this.bars.length || this.replay || saved.time == null) return;
+    // Last bar at or before the saved replay time (index 1 if none is).
+    let i = 1;
+    for (let k = this.bars.length - 1; k >= 1; k--) {
+      if (this.bars[k].time <= saved.time) {
+        i = k;
+        break;
+      }
+    }
+    this.startReplay(i);
+    this.replay.speed = saved.speed || 2;
+    const sel = this.el.querySelector('[data-r="speed"]');
+    if (sel) sel.value = String(this.replay.speed);
+    // Keep the same time window on screen. If the replayed bar has drifted
+    // out of that window, put it 8 bars from the right edge instead.
+    const t = this.bars[i].time;
+    let fromL = null,
+      toL = null;
+    if (saved.view && saved.view.from <= t && t <= saved.view.to) {
+      fromL = this.logicalOf(saved.view.from);
+      toL = this.logicalOf(saved.view.to);
+    } else if (saved.view) {
+      const w = Math.max(
+        20,
+        this.logicalOf(saved.view.to) - this.logicalOf(saved.view.from),
+      );
+      toL = this.logicalOf(t) + 8;
+      fromL = toL - w;
+    }
+    if (fromL != null && toL != null && toL > fromL)
+      this.chart
+        .timeScale()
+        .setVisibleLogicalRange({ from: Math.max(0, fromL), to: toL });
+    if (saved.playing) this.toggleReplay();
+  }
+
   // ---------- bar replay ----------
   startReplay(index) {
     this.stopLive();
@@ -1089,7 +1193,7 @@ export class ChartPane {
         if (r === "back") this.replayStep(-1);
         if (r === "fwd") this.replayStep(1);
         if (r === "play") this.toggleReplay();
-        if (r === "pick") this.app.setTool("replay-pick");
+        if (r === "pick") this.openReplayJump();
         if (r === "exit") this.stopReplay();
       });
       const sync = bar.querySelector('[data-r="sync"]');
@@ -1169,7 +1273,105 @@ export class ChartPane {
     if (!wasFollower) this.app.onReplayStop?.(this);
   }
 
+  // "Jump to…" on the replay bar: jump replay to a date and time, like
+  // TradingView. Prefilled with the bar replay is on now.
+  openReplayJump() {
+    const cur = this.replay ? this.bars[this.replay.index] : this.bars.at(-1);
+    const local = cur
+      ? new Date(
+          (cur.time - new Date(cur.time * 1000).getTimezoneOffset() * 60) *
+            1000,
+        )
+          .toISOString()
+          .slice(0, 16)
+      : "";
+    const card = this.app.modal(
+      "Jump to date / time",
+      `<label class="field">Date and time<input id="rjWhen" type="datetime-local" value="${local}"></label>
+      <p class="hint-text">Replay jumps to the first bar at or after this time.</p>`,
+      {
+        foot: '<button class="btn" data-pick>Pick on chart</button><button class="btn primary" data-go>Go</button>',
+      },
+    );
+    const input = card.querySelector("#rjWhen");
+    input.focus();
+    const go = () => {
+      const v = input.value;
+      if (!v) {
+        this.app.toast("Pick a date and time.", "err");
+        return;
+      }
+      const t = Math.floor(new Date(v).getTime() / 1000);
+      this.app.closeModal();
+      this.jumpReplayToTime(t);
+    };
+    card.querySelector("[data-go]").onclick = go;
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") go();
+    };
+    card.querySelector("[data-pick]").onclick = () => {
+      this.app.closeModal();
+      this.app.setTool("replay-pick");
+      this.app.toast("Click the bar you want replay to jump to.");
+    };
+  }
+
+  jumpReplayToTime(t) {
+    const first = this.bars[0],
+      last = this.bars.at(-1);
+    if (!first || !last) return;
+    if (t < first.time) {
+      this.app.toast("That date is before the loaded data.", "err");
+      return;
+    }
+    if (t > last.time) {
+      this.app.toast("That date is after the loaded data.", "err");
+      return;
+    }
+    let i = this.bars.findIndex((b) => b.time >= t);
+    if (i < 0) i = this.bars.length - 1;
+    i = Math.max(1, i);
+    if (this.replay) {
+      // Already replaying: jump there, keep playing state and speed.
+      this.replay.index = i;
+      this.render(false);
+      this.app.onReplayBar?.(this, this.bars[i]);
+    } else {
+      this.startReplay(i);
+    }
+  }
+
+  // Reset the chart to the default view (last 160 bars, price scale
+  // auto-fit), like TradingView. Works live and in replay: in replay it
+  // frames the replayed bars and keeps replay running.
+  resetChartView() {
+    const n = this.shown.length;
+    if (!n) return;
+    this.chart.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, n - 160),
+      to: n + 8,
+    });
+    this.chart.priceScale("right").applyOptions({ autoScale: true });
+  }
+
   // ---------- price alerts set from the chart (TradingView-style) ----------
+  // Open the Create Alert dialog prefilled with a price, like TradingView:
+  // crosses-above when the price is above the last close, crosses-below
+  // when below it.
+  openAlertAtPrice(price) {
+    const last = this.shown.at(-1)?.close ?? price;
+    const dp = Math.abs(price) >= 100 ? 2 : Math.abs(price) >= 1 ? 4 : 6;
+    this.app.panels.openAlertDialog({
+      rules: [
+        {
+          left: { kind: "price", field: "close" },
+          op: price > last ? "crossesAbove" : "crossesBelow",
+          right: { kind: "value", v: Number(price.toFixed(dp)) },
+        },
+      ],
+    });
+  }
+
   async createPriceAlert(price) {
     const dp = Math.abs(price) >= 100 ? 2 : Math.abs(price) >= 1 ? 4 : 6;
     const level = Number(price.toFixed(dp));
