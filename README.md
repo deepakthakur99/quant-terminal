@@ -37,7 +37,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | Volume profile | Visible-range profile with point of control and value area |
 | Your own indicators | Write one in the Indicator editor tab, or ask your AI agent to add a file to `custom/` |
 | 13 drawing tools | Trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, rectangle, fib retracement, measure, long and short position, text |
-| Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. Checked every 15 seconds on your machine. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
+| Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. Checked every 15 seconds on your machine. Desktop pop-up, sound, and an optional Discord, Slack, Telegram or WhatsApp (CallMeBot) webhook |
 | Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
 | Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Paper trade while it plays, in a separate practice account |
 | Screener | Crypto (Binance USDT pairs), US stocks and US ETFs, with a technical filter such as RSI below 30 |

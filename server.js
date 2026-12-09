@@ -425,16 +425,16 @@ async function handle(req, res) {
       const { url: hook } = await readBody(req);
       if (!/^https?:\/\/[^\s]+$/i.test(String(hook || "")))
         throw httpError(400, "Webhook must be an http(s) URL");
-      const r = await fetch(hook, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      try {
+        await alerts.sendWebhook(hook, "Quant Terminal test alert", {
           text: "Quant Terminal test alert",
           content: "Quant Terminal test alert",
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      return send(res, 200, { ok: r.ok, status: r.status });
+        });
+        return send(res, 200, { ok: true, status: 200 });
+      } catch (e) {
+        const m = /HTTP (\d+)/.exec(e.message || "");
+        return send(res, 200, { ok: false, status: m ? Number(m[1]) : 0 });
+      }
     }
     if (p === "/api/custom") {
       if (req.method === "GET") return send(res, 200, listCustom());

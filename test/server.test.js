@@ -200,3 +200,53 @@ test('multi-condition alerts: all must hold, or any, and five at most', async ()
   assert.equal(six.status, 400);
   for (const a of [all, any, line]) await fetch(`${base}/api/alerts/${a.id}`, { method: 'DELETE', headers: H });
 });
+
+test('WhatsApp alerts go out as a CallMeBot GET with the alert text', async () => {
+  const { webhookRequest } = await import('../lib/alerts.js');
+  const req = webhookRequest(
+    'https://api.callmebot.com/whatsapp.php?phone=919999999999&apikey=testkey123',
+    'Alert: BINANCE:BTCUSDT 1D: close is above 1 (price 2)',
+    {},
+  );
+  assert.equal(req.method, 'GET');
+  const u = new URL(req.url);
+  assert.equal(u.searchParams.get('phone'), '919999999999');
+  assert.equal(u.searchParams.get('apikey'), 'testkey123');
+  assert.equal(u.searchParams.get('text'), 'Alert: BINANCE:BTCUSDT 1D: close is above 1 (price 2)');
+  // A CallMeBot URL without phone and apikey is refused up front, not at fire time.
+  const post = (b) => status('/api/alerts', { method: 'POST', headers: H, body: JSON.stringify(b) });
+  assert.equal(await post({ symbol: 'BTCUSDT', tf: '1D', left: 'close', op: '>', right: 1, webhook: 'https://api.callmebot.com/whatsapp.php?phone=919999999999' }), 400);
+  assert.equal(await post({ symbol: 'BTCUSDT', tf: '1D', left: 'close', op: '>', right: 1, webhook: 'https://api.callmebot.com/whatsapp.php?phone=919999999999&apikey=testkey123' }), 200);
+  for (const a of await (await fetch(`${base}/api/alerts`)).json()) await fetch(`${base}/api/alerts/${a.id}`, { method: 'DELETE', headers: H });
+});
+
+test('a fired alert POSTs its webhook, and webhook-test reports failures', async () => {
+  const http = await import('node:http');
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, body: b, status: req.url.includes('fail') ? 500 : 200 });
+      res.writeHead(req.url.includes('fail') ? 500 : 200);
+      res.end('ok');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  try {
+    const a = await (await fetch(`${base}/api/alerts`, { method: 'POST', headers: H, body: JSON.stringify({ symbol: 'BINANCE:BTCUSDT', tf: '1D', left: 'close', op: '>', right: 1, webhook: `http://127.0.0.1:${port}/hook` }) })).json();
+    await fetch(`${base}/api/alerts/check`, { method: 'POST', headers: H });
+    const hit = seen.find((s) => s.url === '/hook');
+    assert.ok(hit, 'the webhook was called when the alert fired');
+    assert.equal(hit.method, 'POST');
+    assert.match(hit.body, /Alert:/);
+    await fetch(`${base}/api/alerts/${a.id}`, { method: 'DELETE', headers: H });
+    const ok = await (await fetch(`${base}/api/webhook-test`, { method: 'POST', headers: H, body: JSON.stringify({ url: `http://127.0.0.1:${port}/hook` }) })).json();
+    assert.deepEqual(ok, { ok: true, status: 200 });
+    const bad = await (await fetch(`${base}/api/webhook-test`, { method: 'POST', headers: H, body: JSON.stringify({ url: `http://127.0.0.1:${port}/fail` }) })).json();
+    assert.deepEqual(bad, { ok: false, status: 500 });
+  } finally {
+    srv.close();
+  }
+});
