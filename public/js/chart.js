@@ -141,12 +141,47 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     this.loadedSymbol = null;
+    this.alertPlusPrice = null;
     el.innerHTML =
       '<div class="chart"></div><div class="legend"></div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     this.msgEl = el.querySelector(".pane-msg");
     this.createChart();
+    // TradingView-style "+" button: it follows the crosshair price at the
+    // left edge of the price scale, and clicking it — and only it — opens
+    // the Create Alert dialog at that price. A plain click on the price
+    // scale does nothing, so bumping the scale while changing numbers
+    // can't pop the dialog open by accident. There is no such button in
+    // the chart library itself, so this is a real DOM button overlaid on
+    // the pane (the pane and the chart share coordinates: .chart is
+    // absolute inset 0).
+    this.alertPlusBtn = document.createElement("button");
+    this.alertPlusBtn.type = "button";
+    this.alertPlusBtn.className = "alert-plus hidden";
+    this.alertPlusBtn.textContent = "+";
+    this.alertPlusBtn.title = "Add alert at this price";
+    Object.assign(this.alertPlusBtn.style, {
+      position: "absolute",
+      zIndex: "6",
+      width: "22px",
+      height: "22px",
+      padding: "0",
+      border: "0",
+      borderRadius: "5px",
+      background: css("--text"),
+      color: css("--bg"),
+      fontSize: "16px",
+      lineHeight: "22px",
+      textAlign: "center",
+      cursor: "pointer",
+    });
+    this.alertPlusBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (this.alertPlusPrice != null) this.openAlertAtPrice(this.alertPlusPrice);
+    });
+    el.appendChild(this.alertPlusBtn);
     el.addEventListener("mousedown", () => app.setActive(this), true);
   }
 
@@ -208,27 +243,14 @@ export class ChartPane {
       true,
     );
     // Lightweight Charts drops a second click that lands within 500ms of the first (it waits for a
-    // double-click), so drawing tools read native clicks instead.
+    // double-click), so drawing tools read native clicks instead. A plain
+    // click on the price scale deliberately does nothing here: the alert
+    // dialog opens only from the "+" button (or Alt+click) — a scale click
+    // while changing numbers must never pop it open.
     this.chartEl.addEventListener("click", (e) => {
       const r = this.chartEl.getBoundingClientRect();
       const x = e.clientX - r.left,
         y = e.clientY - r.top;
-      // A click on the right-hand price scale opens the alert dialog at that
-      // price, like TradingView (pointAt returns null there — the click has
-      // no logical bar — so the price comes straight from the y coordinate).
-      if (
-        x > this.chart.timeScale().width() &&
-        x <= r.width &&
-        y >= 0 &&
-        y <= this.chart.panes()[0].getHeight() &&
-        this.shown.length
-      ) {
-        const price = this.main.coordinateToPrice(y);
-        if (price != null) {
-          this.openAlertAtPrice(price);
-          return;
-        }
-      }
       if (this.app.tool === "cursor") return;
       const inPlot =
         x >= 0 &&
@@ -247,6 +269,10 @@ export class ChartPane {
 
   applyTheme() {
     this.chart.applyOptions(this.themeOptions());
+    if (this.alertPlusBtn) {
+      this.alertPlusBtn.style.background = css("--text");
+      this.alertPlusBtn.style.color = css("--bg");
+    }
     this.render(false);
   }
 
@@ -790,6 +816,23 @@ export class ChartPane {
     this.updateLegend(i);
     if (this.app.settings.syncCrosshair && p.time && p.point)
       this.app.syncCrosshair(this, p);
+    // Glue the alert "+" button to the crosshair price, at the left edge
+    // of the price scale (just left of the price label, like TradingView).
+    // It shows whenever the crosshair is over the main pane and hides
+    // when the pointer leaves the chart.
+    const paneH = this.chart.panes()[0]?.getHeight();
+    if (p.point && this.main && this.shown.length && paneH && p.point.y >= 0 && p.point.y <= paneH) {
+      const price = this.main.coordinateToPrice(p.point.y);
+      if (price != null) {
+        this.alertPlusPrice = price;
+        this.alertPlusBtn.style.left = `${Math.max(0, this.chart.timeScale().width() + 2)}px`;
+        this.alertPlusBtn.style.top = `${Math.max(0, p.point.y - 11)}px`;
+        this.alertPlusBtn.classList.remove("hidden");
+        return;
+      }
+    }
+    this.alertPlusPrice = null;
+    this.alertPlusBtn.classList.add("hidden");
   }
 
   updateLegend(index = null) {
@@ -1448,6 +1491,7 @@ export class ChartPane {
   destroy() {
     this.stopLive();
     clearInterval(this.replayTimer);
+    this.alertPlusBtn?.remove();
     this.chart.remove();
   }
 }
