@@ -481,8 +481,8 @@ export function initPanels(app) {
       <h4>Conditions</h4><div class="rules" id="aRule">${rules.map(ruleHtml).join("")}</div>
       <div class="row-flex"><button class="btn small" id="aAdd">+ Condition</button><label class="field" style="flex-direction:row;align-items:center;gap:6px">Fire when<select id="aMatch"><option value="all">all are true</option><option value="any">any is true</option></select></label><span class="hint-text">Up to 5.</span></div>
       <div class="form-grid"><label class="field">Trigger<select id="aTrig"><option value="once">Only once</option><option value="oncePerBar">Once per bar</option><option value="oncePerBarClose">Once per bar close</option></select></label><label class="field">Message (optional)<input id="aMsg" placeholder="BTC broke out"></label></div>
-      <h4>Also send to (optional)</h4><div class="row-flex"><input class="in" id="aHook" placeholder="Discord, Slack or Telegram webhook URL" style="flex:1"><button class="btn" id="aTest">Test</button></div>
-      <p class="hint-text">Telegram: https://api.telegram.org/bot&lt;token&gt;/sendMessage?chat_id=&lt;your id&gt;. Alerts are checked every 15 seconds while the app runs.</p>`,
+      <h4>Also send to (optional)</h4><div class="row-flex"><input class="in" id="aHook" placeholder="Discord, Slack, Telegram or WhatsApp (CallMeBot) webhook URL" style="flex:1"><button class="btn" id="aTest">Test</button></div>
+      <p class="hint-text">Telegram: https://api.telegram.org/bot&lt;token&gt;/sendMessage?chat_id=&lt;your id&gt;. WhatsApp (free, via CallMeBot): https://api.callmebot.com/whatsapp.php?phone=&lt;your number with country code&gt;&amp;apikey=&lt;your key&gt; — get the key by messaging CallMeBot on WhatsApp first (see callmebot.com for the current number). Alerts are checked every 15 seconds while the app runs.</p>`,
       {
         foot: '<button class="btn primary" id="aOk">Create alert</button>',
         wide: true,
